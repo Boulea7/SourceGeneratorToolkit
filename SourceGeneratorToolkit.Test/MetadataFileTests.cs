@@ -111,6 +111,47 @@ public sealed class MetadataFileTests
 		Assert.AreEqual(2, scoped.GetLineSpan().StartLinePosition.Line);
 	}
 
+	private const string CompoundNames = """
+		{"units":[
+		{"name":"SquareMeter","base":"Second"},
+		{"name":"Meter","base":"Second"}
+		]}
+		""";
+
+	[TestMethod]
+	public void FindLocationSkipsALongerNameThatContainsTheNeedle()
+	{
+		MetadataFile file = new("units.json", CompoundNames, SourceText.From(CompoundNames), "/repo/units.json");
+
+		Location location = file.FindLocation("Meter");
+
+		Assert.AreEqual(2, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual("Meter", CompoundNames.Substring(location.SourceSpan.Start, location.SourceSpan.Length));
+		Assert.AreEqual('"', CompoundNames[location.SourceSpan.Start - 1]);
+	}
+
+	[TestMethod]
+	public void ScopedFindLocationSkipsALongerNameThatContainsTheAnchor()
+	{
+		MetadataFile file = new("units.json", CompoundNames, SourceText.From(CompoundNames), "/repo/units.json");
+
+		Location location = file.FindLocation("Meter", "Second");
+
+		Assert.AreEqual(2, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual("Second", CompoundNames.Substring(location.SourceSpan.Start, location.SourceSpan.Length));
+	}
+
+	[TestMethod]
+	public void FindLocationStillFindsTextThatIsNotAWholeString()
+	{
+		const string text = """{"things":[{"name":"Alpha","size":12345}]}""";
+		MetadataFile file = new("things.json", text, SourceText.From(text), "/repo/things.json");
+
+		Location location = file.FindLocation("2345");
+
+		Assert.AreEqual("2345", text.Substring(location.SourceSpan.Start, location.SourceSpan.Length));
+	}
+
 	[TestMethod]
 	public void ScopedFindLocationFallsBackWhenTheAnchorIsAbsent()
 	{
@@ -129,6 +170,155 @@ public sealed class MetadataFileTests
 		Location scoped = file.FindLocation("Beta", "Alpha");
 
 		Assert.AreEqual(file.FindLocation("Alpha"), scoped);
+	}
+
+	private const string NeedleFirst = """
+		{"units":[
+		{"base":"Meter","name":"Foot"},
+		{"base":"Meter","name":"Yard"}
+		]}
+		""";
+
+	[TestMethod]
+	public void ScopedFindLocationPicksTheAnchorsEntryWhenTheNeedleIsWrittenFirst()
+	{
+		MetadataFile file = new("units.json", NeedleFirst, SourceText.From(NeedleFirst), "/repo/units.json");
+
+		Location location = file.FindLocation("Foot", "Meter");
+
+		Assert.AreEqual(1, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual("Meter", NeedleFirst.Substring(location.SourceSpan.Start, location.SourceSpan.Length));
+	}
+
+	[TestMethod]
+	public void ScopedFindLocationPicksTheAnchorsEntryOverAnEarlierOne()
+	{
+		const string text = """
+			{"units":[
+			{"base":"Meter","name":"Inch"},
+			{"base":"Meter","name":"Foot"}
+			]}
+			""";
+		MetadataFile file = new("units.json", text, SourceText.From(text), "/repo/units.json");
+
+		Location location = file.FindLocation("Foot", "Meter");
+
+		Assert.AreEqual(2, location.GetLineSpan().StartLinePosition.Line);
+	}
+
+	[TestMethod]
+	public void ScopedFindLocationSkipsNestedObjectsAndBracesInStringsBeforeTheAnchor()
+	{
+		const string text = """
+			{"units":[
+			{"base":"Meter","name":"Inch"},
+			{"base":"Meter","note":"a } and a {","extra":{"k":"v"},"name":"Foot"}
+			]}
+			""";
+		MetadataFile file = new("units.json", text, SourceText.From(text), "/repo/units.json");
+
+		Location location = file.FindLocation("Foot", "Meter");
+
+		Assert.AreEqual(2, location.GetLineSpan().StartLinePosition.Line);
+	}
+
+	private const string EscapedValues = """
+		{
+		  "things": [
+		    { "name": "Alpha", "pattern": "C:\\temp" },
+		    { "name": "Caf\u00e9" },
+		    { "name": "say \"hi\"" },
+		    { "name": "\u03A9\u00B7m\u00b2", "pattern": "C:\\temp" }
+		  ]
+		}
+		""";
+
+	private static MetadataFile CreateEscaped() =>
+		new("things.json", EscapedValues, SourceText.From(EscapedValues), "/repo/things.json");
+
+	private static string TextAt(Location location) =>
+		EscapedValues.Substring(location.SourceSpan.Start, location.SourceSpan.Length);
+
+	[TestMethod]
+	public void FindLocationFindsAValueWrittenWithAnEscapedBackslash()
+	{
+		MetadataFile file = CreateEscaped();
+
+		Location location = file.FindLocation(@"C:\temp");
+
+		Assert.AreEqual(2, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual(@"C:\\temp", TextAt(location));
+	}
+
+	[TestMethod]
+	public void FindLocationFindsAValueWrittenWithAnEscapedQuote()
+	{
+		MetadataFile file = CreateEscaped();
+
+		Location location = file.FindLocation("say \"hi\"");
+
+		Assert.AreEqual(4, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual(@"say \""hi\""", TextAt(location));
+	}
+
+	[TestMethod]
+	public void FindLocationFindsAValueWrittenWithLowercaseUnicodeEscapes()
+	{
+		MetadataFile file = CreateEscaped();
+
+		Location location = file.FindLocation("Café");
+
+		Assert.AreEqual(3, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual(@"Caf\u00e9", TextAt(location));
+	}
+
+	[TestMethod]
+	public void FindLocationFindsAValueWrittenWithMixedCaseUnicodeEscapes()
+	{
+		MetadataFile file = CreateEscaped();
+
+		Location location = file.FindLocation("Ω·m²");
+
+		Assert.AreEqual(5, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual(@"\u03A9\u00B7m\u00b2", TextAt(location));
+	}
+
+	[TestMethod]
+	public void ScopedFindLocationFindsAnEscapedNeedleInTheAnchorsEntry()
+	{
+		MetadataFile file = CreateEscaped();
+
+		Location location = file.FindLocation("Ω·m²", @"C:\temp");
+
+		Assert.AreEqual(5, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual(@"C:\\temp", TextAt(location));
+	}
+
+	[TestMethod]
+	public void ScopedFindLocationFindsAPlainNeedleAfterAnEscapedAnchor()
+	{
+		MetadataFile file = CreateEscaped();
+
+		Location location = file.FindLocation("Alpha", @"C:\temp");
+
+		Assert.AreEqual(2, location.GetLineSpan().StartLinePosition.Line);
+		Assert.AreEqual(@"C:\\temp", TextAt(location));
+	}
+
+	[TestMethod]
+	public void FindLocationIgnoresAQuoteInsideAComment()
+	{
+		const string text = """
+			{
+			  // the "old" name
+			  "name": "old"
+			}
+			""";
+		MetadataFile file = new("things.json", text, SourceText.From(text), "/repo/things.json");
+
+		Location location = file.FindLocation("old");
+
+		Assert.AreEqual(2, location.GetLineSpan().StartLinePosition.Line);
 	}
 
 	[TestMethod]

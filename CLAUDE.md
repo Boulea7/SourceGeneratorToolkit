@@ -79,10 +79,10 @@ The solution uses:
   consumers: they write templates against it.
 - **System.Text.Json** — metadata deserialization. Flows to consumers: their metadata models are its
   DTOs.
-- **Microsoft.CodeAnalysis.CSharp / .Common** — pinned to the tested **4.8.0 compatibility floor**
-  so consumers and compiler hosts do not have to use Roslyn 5.9. `PrivateAssets="all"` in the
-  compiler package hides the NuGet dependency, but does not remove the compiled assembly reference.
-  Consumers must reference at least this version; their host must support the version they choose.
+- **Microsoft.CodeAnalysis.CSharp / .Common** — pinned to the tested **4.8.0 compatibility floor**.
+  The compiler package keeps the compiled assembly reference even with `PrivateAssets="all"`.
+  Consumers must reference at least this version and use a compiler host that supports the version
+  they choose.
   The testing package exposes both references at the same floor. The test project fixes both with
   `VersionOverride` independently of the central pins to guard consumer compilation and driver
   behavior. Dependabot ignores major/minor updates for these two packages so raising the floor
@@ -135,9 +135,11 @@ side of it.
   means malformed metadata silently generates something wrong. "Malformed" is wider than bad JSON:
   `JsonSerializer` reports a shape it cannot construct as `NotSupportedException` and some
   converter-configuration failures as `InvalidOperationException`, neither of which derives from
-  `JsonException`. `Deserialize<T>` catches all three, because one escaping to the Roslyn driver
-  becomes a generic CS8785 that names neither the file nor the reason — and abandons every other
-  file in the same invocation.
+  `JsonException`, and the model's own constructor or setters throw whatever ordinary code throws
+  (`ArgumentNullException`, `NullReferenceException`, `FormatException`, ...). `Deserialize<T>`
+  reports every exception except `OperationCanceledException` and `OutOfMemoryException`, because
+  one escaping to the Roslyn driver becomes a generic CS8785 that names neither the file nor the
+  reason — and abandons every other file in the same invocation.
 - **The harness is a separate package, not a separate test project.** A consumer testing their own
   generator needs it, so it ships. It is separate from the analyzer package because it reads files,
   which RS1035 bans for code that runs in an analyzer host — and `EnforceExtendedAnalyzerRules`

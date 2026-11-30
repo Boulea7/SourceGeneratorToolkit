@@ -4,6 +4,7 @@ namespace ktsu.SourceGeneratorToolkit.Test;
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -61,6 +62,124 @@ public sealed class GeneratorBaseTests
 		StringAssert.Contains(result.Diagnostics[0].GetMessage(), "others.json");
 	}
 
+	private const string OldThings = """{ "things": [ { "name": "Old" } ] }""";
+
+	private const string NewThings = """{ "things": [ { "name": "New" } ] }""";
+
+	private static GeneratorDriverRunResult DriveWithTexts(params (string Path, string Text)[] files)
+	{
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(
+			[new ThingsGenerator().AsSourceGenerator()],
+			[.. files.Select(file => (AdditionalText)new PathedText(file.Path, file.Text))]);
+
+		return driver.RunGenerators(CSharpCompilation.Create("Duplicates")).GetRunResult();
+	}
+
+	[TestMethod]
+	public void SameNamedMetadataFilesWithDifferentContentsAreReportedWithBothPaths()
+	{
+		GeneratorDriverRunResult result = DriveWithTexts(
+			("/a/Legacy/things.json", OldThings),
+			("/a/Metadata/things.json", NewThings));
+
+		Assert.AreEqual(1, result.Diagnostics.Length);
+		Assert.AreEqual(TestDiagnostics.MetadataParseFailed.Id, result.Diagnostics[0].Id);
+		string message = result.Diagnostics[0].GetMessage();
+		StringAssert.Contains(message, "/a/Legacy/things.json");
+		StringAssert.Contains(message, "/a/Metadata/things.json");
+		Assert.AreEqual(0, result.GeneratedTrees.Length);
+	}
+
+	[TestMethod]
+	public void SameNamedMetadataFilesWithIdenticalContentsAreNotReported()
+	{
+		GeneratorDriverRunResult result = DriveWithTexts(
+			("/a/Legacy/things.json", NewThings),
+			("/a/Metadata/things.json", NewThings));
+
+		Assert.AreEqual(0, result.Diagnostics.Length);
+		Assert.AreEqual(1, result.GeneratedTrees.Length);
+		StringAssert.Contains(result.GeneratedTrees[0].ToString(), "class New");
+	}
+
+	[TestMethod]
+	public void AnEmptyDuplicateOfAMetadataFileIsNotAConflict()
+	{
+		GeneratorDriverRunResult result = DriveWithTexts(
+			("/a/Legacy/things.json", string.Empty),
+			("/a/Metadata/things.json", NewThings));
+
+		Assert.AreEqual(0, result.Diagnostics.Length);
+		StringAssert.Contains(result.GeneratedTrees[0].ToString(), "class New");
+	}
+
+	private sealed class PathedText(string path, string text) : AdditionalText
+	{
+		public override string Path { get; } = path;
+
+		public override SourceText GetText(System.Threading.CancellationToken cancellationToken = default) => SourceText.From(text);
+	}
+
+	[TestMethod]
+	public void AHandWrittenMetadataFileWithCommentsAndTrailingCommasParses()
+	{
+		const string text = """
+			{
+			  // The things this compilation declares.
+			  "things": [
+			    { "name": "Alpha", "kind": "first", },
+			    /* Beta comes second. */
+			    { "name": "Beta", "kind": "second" },
+			  ],
+			}
+			""";
+
+		GeneratorRunResult result = Harness.Run(
+			new ThingsGenerator(),
+			new Dictionary<string, string> { ["things.json"] = text });
+
+		Assert.AreEqual(0, result.Diagnostics.Length, string.Join("; ", result.Diagnostics));
+		string source = result.GeneratedSources.Single().SourceText.ToString();
+		StringAssert.Contains(source, "class Alpha");
+		StringAssert.Contains(source, "class Beta");
+	}
+
+	[TestMethod]
+	public void AGeneratorCanOverrideTheMetadataSerializerOptions()
+	{
+		GeneratorRunResult result = Harness.Run(
+			new EnumByNameGenerator(),
+			new Dictionary<string, string> { ["things.json"] = """{ "things": [ { "name": "Alpha", "kind": "Second" } ] }""" });
+
+		Assert.AreEqual(0, result.Diagnostics.Length, string.Join("; ", result.Diagnostics));
+		StringAssert.Contains(result.GeneratedSources.Single().SourceText.ToString(), "// Alpha: Second");
+	}
+
+	[TestMethod]
+	public void TheDefaultMetadataSerializerOptionsAreReadOnly() =>
+		Assert.IsTrue(MetadataFile.DefaultSerializerOptions.IsReadOnly, "A shared instance must not be mutable by a consumer.");
+
+	[TestMethod]
+	public void ANullDiagnosticCatalogueIsRefused()
+	{
+		GeneratorRunResult result = Harness.Run(new NullCatalogGenerator());
+
+		Assert.IsInstanceOfType<InvalidOperationException>(result.Exception);
+		StringAssert.Contains(result.Exception.Message, "NullCatalogGenerator.Diagnostics returned null");
+		Assert.AreEqual(0, result.GeneratedSources.Length);
+	}
+
+	[TestMethod]
+	public void ADescriptorFromAnotherCatalogueIsRefused()
+	{
+		GeneratorRunResult result = Harness.Run(new MismatchedCatalogGenerator());
+
+		Assert.IsInstanceOfType<InvalidOperationException>(result.Exception);
+		StringAssert.Contains(result.Exception.Message, "MismatchedCatalogGenerator.MetadataFileMissing (TST001)");
+		StringAssert.Contains(result.Exception.Message, "'Other' catalogue");
+		Assert.AreEqual(0, result.GeneratedSources.Length);
+	}
+
 	[TestMethod]
 	public void AMalformedMetadataFileIsReportedRatherThanSwallowed()
 	{
@@ -77,6 +196,7 @@ public sealed class GeneratorBaseTests
 	[TestMethod]
 	[DataRow("\n", DisplayName = "LF")]
 	[DataRow("\r\n", DisplayName = "CRLF")]
+	[DataRow("\r", DisplayName = "CR")]
 	public void AMalformedMetadataFileIsReportedAtTheBadLine(string newLine)
 	{
 		string json = string.Join(newLine, "{", "  \"things\":", "    [1,,2]", "}");
@@ -89,7 +209,7 @@ public sealed class GeneratorBaseTests
 		Assert.AreEqual(2, span.StartLinePosition.Line);
 
 		// System.Text.Json reports the position it had reached, which is the first comma of the pair.
-		Assert.AreEqual(json.Split('\n')[2].IndexOf(",,", StringComparison.Ordinal), span.StartLinePosition.Character);
+		Assert.AreEqual("    [1,,2]".IndexOf(",,", StringComparison.Ordinal), span.StartLinePosition.Character);
 	}
 
 	[TestMethod]
@@ -222,6 +342,25 @@ public sealed class GeneratorBaseTests
 	}
 
 	[TestMethod]
+	[DataRow("""{"things":[{"size":"1"}]}""", "NullReferenceException", DisplayName = "NullReferenceException")]
+	[DataRow("""{"things":[{"name":"a","size":"big"}]}""", "FormatException", DisplayName = "FormatException")]
+	[DataRow("""{"things":[{"name":"a","size":"99999999999"}]}""", "OverflowException", DisplayName = "OverflowException")]
+	public void AnyExceptionFromModelCodeIsReportedRatherThanCrashingTheGenerator(string things, string exceptionType)
+	{
+		GeneratorRunResult result = Harness.Run(
+			new ParsedPairGenerator(),
+			new Dictionary<string, string> { ["things.json"] = things });
+
+		Assert.IsNull(result.Exception, $"The generator threw instead of reporting a diagnostic: {result.Exception}");
+		Assert.AreEqual(1, result.Diagnostics.Length);
+		Assert.AreEqual(TestDiagnostics.MetadataParseFailed.Id, result.Diagnostics[0].Id);
+		StringAssert.Contains(result.Diagnostics[0].GetMessage(), "things.json");
+		StringAssert.Contains(result.Diagnostics[0].GetMessage(), exceptionType);
+		Assert.AreEqual(1, result.GeneratedSources.Length);
+		StringAssert.Contains(result.GeneratedSources[0].SourceText.ToString(), "1 others, things unread");
+	}
+
+	[TestMethod]
 	public void AJsonNullDocumentIsReportedRatherThanTreatedAsEmpty()
 	{
 		GeneratorRunResult result = Harness.Run(
@@ -289,12 +428,55 @@ public sealed class GeneratorBaseTests
 	[DataRow("\n")]
 	[DataRow("\r\n")]
 	[DataRow("\r")]
+	[DataRow("\u0085")]
+	[DataRow("\u2028")]
+	[DataRow("\u2029")]
 	public void AMultiLineCopyrightIsCommentedOnEveryLine(string lineBreak)
 	{
 		string source = HeaderProbe.Write($"Copyright (c) Example.{lineBreak}{lineBreak}All rights reserved.");
 
-		Assert.AreEqual("// Copyright (c) Example.\n//\n// All rights reserved.\n// <auto-generated />\n\nnamespace Generated { }\n", source);
+		Assert.AreEqual("// Copyright (c) Example.\n//\n// All rights reserved.\n// <auto-generated />\n#nullable enable\n\nnamespace Generated { }\n", source);
 		Assert.AreEqual(0, CSharpSyntaxTree.ParseText(source).GetDiagnostics().Count(), source);
+	}
+
+	[TestMethod]
+	public void TheHeaderEnablesNullableAfterTheGeneratedMarker() =>
+		StringAssert.Contains(HeaderProbe.Write(null), "// <auto-generated />\n#nullable enable\n");
+
+	[TestMethod]
+	public void AnnotatedGeneratedMembersCompileWithoutCS8669()
+	{
+		ImmutableArray<Diagnostic> diagnostics = CompileWithConsumer("int n = t.Description?.Length ?? 0;");
+
+		Assert.IsFalse(diagnostics.Any(d => d.Id == "CS8669"), string.Join("\n", diagnostics));
+	}
+
+	[TestMethod]
+	public void UnannotatedGeneratedMembersAreNotNullOblivious()
+	{
+		ImmutableArray<Diagnostic> diagnostics = CompileWithConsumer("t.Name = null;");
+
+		Assert.IsTrue(diagnostics.Any(d => d.Id == "CS8625"), string.Join("\n", diagnostics));
+	}
+
+	/// <summary>
+	/// Compiles a <see cref="GeneratorBase.WriteSourceFile(ktsu.CodeBlocker.CodeBlocker, ktsu.CodeBlocker.Templates.SourceFileTemplate, string?)"/> class holding a <c>string?</c> and a
+	/// <c>string</c> member, next to a consumer statement, the way a nullable-enabled project would.
+	/// </summary>
+	private static ImmutableArray<Diagnostic> CompileWithConsumer(string statement)
+	{
+		string generated = SourceFileProbe.WriteThingWithNullableAndNonNullableMembers();
+		string consumer = $"namespace Consumer {{ public static class User {{ public static void Use(Generated.Thing t) {{ {statement} }} }} }}";
+
+		CSharpCompilation compilation = CSharpCompilation.Create(
+			assemblyName: "NullableConsumer",
+			syntaxTrees: [CSharpSyntaxTree.ParseText(generated, path: "Thing.g.cs"), CSharpSyntaxTree.ParseText(consumer, path: "User.cs")],
+			references: [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+			options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+		ImmutableArray<Diagnostic> diagnostics = compilation.GetDiagnostics();
+		Assert.IsFalse(diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), generated + "\n" + string.Join("\n", diagnostics));
+		return diagnostics;
 	}
 
 	[TestMethod]

@@ -3,6 +3,7 @@
 namespace ktsu.SourceGeneratorToolkit.Test;
 
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using ktsu.CodeBlocker;
 using ktsu.CodeBlocker.Templates;
@@ -142,6 +143,46 @@ internal sealed class ThingsGenerator() : GeneratorBase<ThingsMetadata>("things.
 
 		WriteSourceFile(codeBlocker, file, TestDiagnostics.Copyright);
 		context.AddSource("Things.g.cs", codeBlocker.ToString());
+	}
+}
+
+/// <summary>
+/// Emits one type per entry in <c>things.json</c> into a file that also carries a using, an assembly
+/// attribute named through that using, and a file comment: the parts that have to stay outside a
+/// block-scoped namespace.
+/// </summary>
+internal sealed class AttributedThingsGenerator() : GeneratorBase<ThingsMetadata>("things.json")
+{
+	internal const string FileComment = "// Generated from things.json";
+
+	protected override DiagnosticCatalog Diagnostics => TestDiagnostics.Catalog;
+
+	protected override DiagnosticDescriptor MetadataFileMissing => TestDiagnostics.MetadataFileMissing;
+
+	protected override DiagnosticDescriptor MetadataParseFailed => TestDiagnostics.MetadataParseFailed;
+
+	protected override void Generate(SourceProductionContext context, ThingsMetadata metadata, CodeBlocker codeBlocker)
+	{
+		SourceFileTemplate file = new()
+		{
+			Namespace = "Generated",
+			Usings = { "System" },
+			Attributes = { "assembly: CLSCompliant(true)" },
+			Comments = { FileComment },
+		};
+
+		foreach (ThingDefinition thing in metadata.Things)
+		{
+			file.Classes.Add(new ClassTemplate
+			{
+				Name = thing.Name,
+				Kind = ktsu.CodeBlocker.Templates.TypeKind.Class,
+				Keywords = { CSharpKeywords.Public },
+			});
+		}
+
+		WriteSourceFile(codeBlocker, file, TestDiagnostics.Copyright);
+		context.AddSource("AttributedThings.g.cs", codeBlocker.ToString());
 	}
 }
 
@@ -291,6 +332,58 @@ internal sealed class GuardedPairGenerator : GeneratorBase
 }
 
 /// <summary>
+/// An entry whose constructor does what ordinary model code does with its input, and so throws
+/// <see cref="System.NullReferenceException"/>, <see cref="System.FormatException"/> or
+/// <see cref="System.OverflowException"/> rather than an argument exception.
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1062:Validate arguments of public methods", Justification = "The missing guard is the point: a missing name has to throw NullReferenceException.")]
+public sealed class ParsedThing(string name, string size)
+{
+	public string Name { get; } = name.Trim();
+
+	public string Size { get; } = size;
+
+	public int SizeValue { get; } = int.Parse(size, System.Globalization.CultureInfo.InvariantCulture);
+}
+
+/// <summary>A metadata shape whose entries are <see cref="ParsedThing"/>.</summary>
+public sealed class ParsedThingsMetadata
+{
+	public List<ParsedThing> Things { get; set; } = [];
+}
+
+/// <summary>
+/// Reads both metadata files, the first into <see cref="ParsedThingsMetadata"/>, and emits from
+/// whichever one deserialized.
+/// </summary>
+internal sealed class ParsedPairGenerator : GeneratorBase
+{
+	protected override IReadOnlyList<string> MetadataFileNames => ["things.json", "others.json"];
+
+	protected override DiagnosticCatalog Diagnostics => TestDiagnostics.Catalog;
+
+	protected override DiagnosticDescriptor MetadataFileMissing => TestDiagnostics.MetadataFileMissing;
+
+	protected override DiagnosticDescriptor MetadataParseFailed => TestDiagnostics.MetadataParseFailed;
+
+	protected override void Generate(SourceProductionContext context, MetadataSet metadata)
+	{
+		ParsedThingsMetadata? things = metadata["things.json"]?.Deserialize<ParsedThingsMetadata>(context, MetadataParseFailed);
+		OthersMetadata? others = metadata["others.json"]?.Deserialize<OthersMetadata>(context, MetadataParseFailed);
+
+		if (others is null)
+		{
+			return;
+		}
+
+		using CodeBlocker codeBlocker = CreateCodeBlocker();
+		WriteFileHeader(codeBlocker, TestDiagnostics.Copyright);
+		codeBlocker.WriteLine($"// {others.Others.Count} others, things {(things is null ? "unread" : "read")}");
+		context.AddSource("Parsed.g.cs", codeBlocker.ToString());
+	}
+}
+
+/// <summary>
 /// Declares a file nothing supplies, so the missing-file path has a generator to run.
 /// </summary>
 internal sealed class AbsentFileGenerator() : GeneratorBase<ThingsMetadata>("nowhere.json")
@@ -338,5 +431,120 @@ internal abstract class HeaderProbe : GeneratorBase
 		WriteFileHeader(codeBlocker, copyright);
 		codeBlocker.WriteLine("namespace Generated { }");
 		return codeBlocker.ToString();
+	}
+}
+
+/// <summary>
+/// Exposes the protected whole-file writer, so its output can be compiled alongside a consumer.
+/// </summary>
+internal abstract class SourceFileProbe : GeneratorBase
+{
+	/// <summary>
+	/// Writes <c>Generated.Thing</c> with a <c>string?</c> field and a <c>string</c> field.
+	/// </summary>
+	internal static string WriteThingWithNullableAndNonNullableMembers()
+	{
+		SourceFileTemplate file = new() { Namespace = "Generated" };
+		file.Classes.Add(new ClassTemplate
+		{
+			Name = "Thing",
+			Kind = ktsu.CodeBlocker.Templates.TypeKind.Class,
+			Keywords = { CSharpKeywords.Public },
+			Members =
+			{
+				new FieldTemplate { Name = "Description", Type = "string?", Keywords = { CSharpKeywords.Public } },
+				new FieldTemplate { Name = "Name", Type = "string", DefaultValue = "\"\"", Keywords = { CSharpKeywords.Public } },
+			},
+		});
+
+		using CodeBlocker codeBlocker = CreateCodeBlocker();
+		WriteSourceFile(codeBlocker, file, TestDiagnostics.Copyright);
+		return codeBlocker.ToString();
+	}
+}
+
+/// <summary>A second catalogue, so a generator can name one its descriptors weren't allocated from.</summary>
+internal static class OtherDiagnostics
+{
+	internal static DiagnosticCatalog Catalog { get; } = new("OTH", "Other");
+}
+
+/// <summary>Names a null catalogue, which <see cref="GeneratorBase"/> must refuse.</summary>
+internal sealed class NullCatalogGenerator() : GeneratorBase<ThingsMetadata>("things.json")
+{
+	protected override DiagnosticCatalog Diagnostics => null!;
+
+	protected override DiagnosticDescriptor MetadataFileMissing => TestDiagnostics.MetadataFileMissing;
+
+	protected override DiagnosticDescriptor MetadataParseFailed => TestDiagnostics.MetadataParseFailed;
+
+	protected override void Generate(SourceProductionContext context, ThingsMetadata metadata, CodeBlocker codeBlocker) =>
+		context.AddSource("Things.g.cs", "// generated");
+}
+
+/// <summary>
+/// Names a catalogue its descriptors weren't allocated from: the prefix drift
+/// <see cref="DiagnosticCatalog"/> exists to prevent.
+/// </summary>
+internal sealed class MismatchedCatalogGenerator() : GeneratorBase<ThingsMetadata>("things.json")
+{
+	protected override DiagnosticCatalog Diagnostics => OtherDiagnostics.Catalog;
+
+	protected override DiagnosticDescriptor MetadataFileMissing => TestDiagnostics.MetadataFileMissing;
+
+	protected override DiagnosticDescriptor MetadataParseFailed => TestDiagnostics.MetadataParseFailed;
+
+	protected override void Generate(SourceProductionContext context, ThingsMetadata metadata, CodeBlocker codeBlocker) =>
+		context.AddSource("Things.g.cs", "// generated");
+}
+
+/// <summary>How a <see cref="KindedThing"/> is read from its string name.</summary>
+public enum ThingKind
+{
+	First,
+	Second,
+}
+
+/// <summary>An entry whose kind is an enum, which needs a converter the defaults don't carry.</summary>
+public sealed class KindedThing
+{
+	public string Name { get; set; } = string.Empty;
+
+	public ThingKind Kind { get; set; }
+}
+
+/// <summary>A metadata shape with an enum member.</summary>
+public sealed class KindedThingsMetadata
+{
+	public List<KindedThing> Things { get; set; } = [];
+}
+
+/// <summary>
+/// Overrides <see cref="GeneratorBase{T}.MetadataSerializerOptions"/> to read enums by name, and
+/// emits one class per entry named for its kind.
+/// </summary>
+internal sealed class EnumByNameGenerator() : GeneratorBase<KindedThingsMetadata>("things.json")
+{
+	private static readonly JsonSerializerOptions Options = new(MetadataFile.DefaultSerializerOptions)
+	{
+		Converters = { new JsonStringEnumConverter() },
+	};
+
+	protected override JsonSerializerOptions MetadataSerializerOptions => Options;
+
+	protected override DiagnosticCatalog Diagnostics => TestDiagnostics.Catalog;
+
+	protected override DiagnosticDescriptor MetadataFileMissing => TestDiagnostics.MetadataFileMissing;
+
+	protected override DiagnosticDescriptor MetadataParseFailed => TestDiagnostics.MetadataParseFailed;
+
+	protected override void Generate(SourceProductionContext context, KindedThingsMetadata metadata, CodeBlocker codeBlocker)
+	{
+		foreach (KindedThing thing in metadata.Things)
+		{
+			codeBlocker.WriteLine($"// {thing.Name}: {thing.Kind}");
+		}
+
+		context.AddSource("Kinds.g.cs", codeBlocker.ToString());
 	}
 }

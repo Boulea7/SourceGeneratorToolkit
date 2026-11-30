@@ -1,3 +1,74 @@
+## v1.4.2-pre.1 (prerelease)
+
+Changes since v1.4.1:
+
+- Bump Polyfill from 11.4.5 to 12.0.0 (dependabot[bot])
+
+## v1.4.1 (patch)
+
+Changes since v1.4.0:
+
+- Find metadata values the file writes with JSON escapes [patch] (#76) (matt-edmondson)
+- Keep a file's assembly attributes and comments below C# 10 [patch] (#79) (matt-edmondson)
+
+## v1.4.1-pre.1 (prerelease)
+
+Changes since v1.4.0:
+
+- Bump MSTest.Sdk from 4.5.2 to 4.5.3 (dependabot[bot])
+- Bump the ktsu group with 10 updates (dependabot[bot])
+
+## v1.4.0 (minor)
+
+Changes since v1.3.0:
+
+- Read metadata comments and trailing commas, and let a generator set its JSON options [minor] (#69) (matt-edmondson)
+
+## v1.3.0 (minor)
+
+Changes since v1.2.0:
+
+- Point scoped FindLocation at the anchor's own entry when the needle is written first [patch] (#67) (matt-edmondson)
+- Refuse a diagnostic catalogue the built-in descriptors weren't allocated from [patch] (#70) (matt-edmondson)
+- Write a block-scoped namespace for consumers below C# 10 [minor] (#72) (matt-edmondson)
+- Add a SessionStart hook for Claude Code cloud sessions (#52) (matt-edmondson)
+- Report same-named metadata files whose contents differ [patch] (#64) (matt-edmondson)
+- Report any exception from model code instead of crashing the generator [patch] (#65) (matt-edmondson)
+- Find a whole JSON string before a substring in FindLocation [patch] (#63) (matt-edmondson)
+- Locate a parse failure in a CR-only metadata file on its real line [patch] (#62) (matt-edmondson)
+- Leave #nullable enable out of headers for consumers below C# 8 [minor] (#61) (matt-edmondson)
+- Say what a null copyright leaves out of the header (Claude)
+- Enable nullable in every generated file's header [patch] (Claude)
+- Split a copyright at NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR too [patch] (Claude)
+- Report malformed metadata JSON at the line it breaks on [patch] (Claude)
+- Opt the analyzer assembly out of KTSU0008 (Claude)
+- Move GuardedPairGenerator beside ResilientPairGenerator (matt-edmondson)
+- fix: give MetadataFile value equality so unchanged metadata stays cached [patch] (matt-edmondson)
+- fix: report a model constructor's ArgumentException as a parse failure [patch] (matt-edmondson)
+- fix: comment every line of a multi-line copyright in the file header [patch] (matt-edmondson)
+- Move CI onto the shared ci-shared.yml pipeline (Claude)
+- fix: report an empty metadata file as unparseable, not missing [patch] (Claude)
+
+## v1.2.8 (patch)
+
+Changes since v1.2.7:
+
+- Say what a null copyright leaves out of the header (Claude)
+- Enable nullable in every generated file's header [patch] (Claude)
+- Split a copyright at NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR too [patch] (Claude)
+
+## v1.2.8-pre.2 (prerelease)
+
+Changes since v1.2.8-pre.1:
+
+- Bump MSTest.Sdk from 4.5.1 to 4.5.2 (dependabot[bot])
+
+## v1.2.8-pre.1 (prerelease)
+
+Changes since v1.2.7:
+
+- Bump the system group with 2 updates (dependabot[bot])
+
 ## v1.2.7 (patch)
 
 Changes since v1.2.6:

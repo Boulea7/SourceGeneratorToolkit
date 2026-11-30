@@ -1,6 +1,6 @@
-## v1.2.7 (patch)
+## v1.4.2-pre.1 (prerelease)
 
-Changes since v1.2.6:
+Changes since v1.4.1:
 
-- Report malformed metadata JSON at the line it breaks on [patch] (Claude)
+- Bump Polyfill from 11.4.5 to 12.0.0 (dependabot[bot])
 
